@@ -88,3 +88,22 @@ func TestValidateSchemasRejectsLocalRefEscapingProjectRoot(t *testing.T) {
 	require.ErrorIs(t, err, ErrSchemaValidation)
 	require.Contains(t, err.Error(), "escapes the project root")
 }
+
+func TestValidateSchemasWorksWithRelativeProjectRootAndLocalRef(t *testing.T) {
+	root := writeProjectTree(t, map[string]string{
+		"user/clear/application.yaml":        "server:\n  port: 8081\n",
+		"user/clear/application.schema.json": `{"$ref":"port.schema.json"}`,
+		"user/clear/port.schema.json":        `{"type":"object","properties":{"server":{"type":"object","properties":{"port":{"type":"integer","minimum":1}},"required":["port"]}},"required":["server"]}`,
+	})
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	relRoot, err := filepath.Rel(cwd, root)
+	require.NoError(t, err)
+	require.False(t, filepath.IsAbs(relRoot))
+
+	project, err := Scan(relRoot, testProjectScope())
+	require.NoError(t, err)
+	compiled, err := Compile(context.Background(), project, rejectSecrets{})
+	require.NoError(t, err)
+	require.NoError(t, ValidateSchemas(project, compiled))
+}

@@ -36,7 +36,11 @@ func ValidateSchemas(source *SourceProject, compiled *CompiledProject) error {
 	if compiled == nil {
 		return errors.New("compiler: compiled project is nil")
 	}
-	root, err := filepath.EvalSymlinks(source.Root)
+	absRoot, err := filepath.Abs(source.Root)
+	if err != nil {
+		return fmt.Errorf("%w: cannot resolve project root: %w", ErrSchemaValidation, err)
+	}
+	root, err := filepath.EvalSymlinks(absRoot)
 	if err != nil {
 		return fmt.Errorf("%w: cannot resolve project root: %w", ErrSchemaValidation, err)
 	}
@@ -51,17 +55,21 @@ func ValidateSchemas(source *SourceProject, compiled *CompiledProject) error {
 		if !ok || path == "" {
 			continue
 		}
-		schema, ok := schemas[path]
+		absPath, err := filepath.Abs(path)
+		if err != nil {
+			return fmt.Errorf("%w: target %q: cannot resolve schema path: %w", ErrSchemaValidation, targetLocation(config.Target), err)
+		}
+		schema, ok := schemas[absPath]
 		if !ok {
-			schema, err = compileSchema(source.Root, loader, path)
+			schema, err = compileSchema(absRoot, loader, absPath)
 			if err != nil {
 				return fmt.Errorf("%w: target %q: %w", ErrSchemaValidation, targetLocation(config.Target), err)
 			}
-			schemas[path] = schema
+			schemas[absPath] = schema
 		}
 		if err := schema.Validate(config.Data); err != nil {
 			return fmt.Errorf("%w: target %q: schema %q: %s",
-				ErrSchemaValidation, targetLocation(config.Target), relativeTo(source.Root, path),
+				ErrSchemaValidation, targetLocation(config.Target), relativeTo(absRoot, absPath),
 				describeValidationFailures(err))
 		}
 	}
@@ -105,7 +113,11 @@ func (l projectSchemaLoader) Load(rawURL string) (any, error) {
 	if parsed.Scheme != "file" {
 		return nil, fmt.Errorf("schema reference %q is not a local file: only references inside the project are allowed", rawURL)
 	}
-	resolved, err := filepath.EvalSymlinks(parsed.Path)
+	if parsed.Host != "" {
+		return nil, fmt.Errorf("schema reference %q must not specify a remote host", rawURL)
+	}
+	localPath := pathFromFileURL(parsed.Path)
+	resolved, err := filepath.EvalSymlinks(localPath)
 	if err != nil {
 		return nil, fmt.Errorf("schema reference %q cannot be resolved", rawURL)
 	}
@@ -188,8 +200,22 @@ func relativeTo(root, path string) string {
 	return path
 }
 
-// fileURL builds the file:// URL for an absolute path without hand-assembling
-// the scheme separator.
-func fileURL(path string) string {
-	return (&url.URL{Scheme: "file", Path: path}).String()
+// fileURL builds the file:// URL for an absolute path (handling both Unix
+// paths and Windows drive paths such as C:\...).
+func fileURL(absPath string) string {
+	slashed := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return (&url.URL{Scheme: "file", Path: slashed}).String()
+}
+
+// pathFromFileURL converts the Path component of a file:// URL back into an
+// OS filesystem path (stripping the leading slash before a Windows drive
+// letter like /C:/...).
+func pathFromFileURL(urlPath string) string {
+	if len(urlPath) >= 3 && urlPath[0] == '/' && urlPath[2] == ':' {
+		urlPath = urlPath[1:]
+	}
+	return filepath.FromSlash(urlPath)
 }

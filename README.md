@@ -2,7 +2,7 @@
 
 `configctl` 是 etcd 统一配置中心的发布器命令，面向 GitOps 流程：集中 Git 配置仓库是唯一配置源码，配置的评审、修改和历史追溯都发生在 Git 仓库中；`configctl` 负责扫描、校验、编译整个项目的有效配置，把它作为不可变 release 写入 etcd，并通过项目级 `active` 指针原子激活。etcd 在此仅作为分发与存储层。
 
-`configctl` 不属于应用运行时客户端，与业务 SDK（如 [tiles/config/etcd](https://github.com/CXeon/tiles)）通过显式版本化的 etcd 分发协议（[`protocol/v1`](protocol/v1) / [协议规范](docs/protocol-v1.md)）解耦。业务进程按协议读取当前 active release 中自身作用域的有效配置——运行时客户端不访问 Git、不解密 SOPS、不做分层合并，这些全部在发布阶段由本命令完成。
+`configctl` 不属于应用运行时客户端，与业务 SDK（如 [tiles/config/configctl](https://github.com/CXeon/tiles)）通过显式版本化的 etcd 分发协议（[`protocol/v1`](protocol/v1) / [协议规范](docs/protocol-v1.md)）解耦。业务进程按协议读取当前 active release 中自身作用域的有效配置——运行时客户端不访问 Git、不解密 SOPS、不做分层合并，这些全部在发布阶段由本命令完成。
 
 ## 项目结构
 

@@ -1,6 +1,6 @@
 # configctl etcd 分发协议规范（v1）
 
-本文档定义 `configctl` 发布器与所有运行时配置客户端（例如 `tiles/config/etcd` 或其他语言 SDK）之间在 etcd 上交互的 **v1 协议契约**。Go 参考实现位于公开、零外部依赖的 [`protocol/v1`](../protocol/v1) 包。
+本文档定义 `configctl` 发布器与所有运行时配置客户端（例如 `tiles/config/configctl` 或其他语言 SDK）之间在 etcd 上交互的 **v1 协议契约**。Go 参考实现位于公开、零外部依赖的 [`protocol/v1`](../protocol/v1) 包。
 
 ## 1. 键空间（Keyspace）
 
