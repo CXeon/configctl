@@ -1,10 +1,10 @@
-package configcompiler
+package compiler
 
 import (
 	"strings"
 	"testing"
 
-	"github.com/CXeon/configctl/internal/configdist"
+	"github.com/CXeon/configctl/protocol/v1"
 	"github.com/stretchr/testify/require"
 )
 
@@ -91,7 +91,7 @@ func TestRenderRedactedYAMLSortsKeysAndPreservesValues(t *testing.T) {
 		},
 		SensitivePaths: map[string]struct{}{"/alpha/omega": {}},
 	}
-	before, err := configdist.Encode(effective.Data)
+	before, err := v1.Encode(effective.Data)
 	require.NoError(t, err)
 
 	first, err := RenderRedactedYAML(effective)
@@ -109,7 +109,7 @@ func TestRenderRedactedYAMLSortsKeysAndPreservesValues(t *testing.T) {
 	require.Contains(t, rendered, "enabled: true")
 	require.NotContains(t, rendered, "deep-secret")
 
-	after, err := configdist.Encode(effective.Data)
+	after, err := v1.Encode(effective.Data)
 	require.NoError(t, err)
 	require.JSONEq(t, string(before), string(after))
 }

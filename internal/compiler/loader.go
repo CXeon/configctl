@@ -1,4 +1,4 @@
-package configcompiler
+package compiler
 
 import (
 	"bytes"

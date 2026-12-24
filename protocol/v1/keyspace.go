@@ -1,6 +1,4 @@
-// Package configdist defines the keyspace, release manifest and payload
-// encoding shared by the etcd configuration publisher and runtime client.
-package configdist
+package v1
 
 import (
 	"errors"
@@ -10,18 +8,24 @@ import (
 	"strings"
 )
 
-// RootPrefix is the etcd key prefix for all configuration distribution data.
-const RootPrefix = "/tiles/config/v1"
-
-// MaxPayloadBytes is the maximum allowed size in bytes for a single compiled
-// configuration payload or manifest. It stays safely below etcd's default
-// 1.5 MiB (1,572,864 byte) request limit, leaving headroom for key and
-// transaction framing.
-const MaxPayloadBytes = 1_500_000
-
 const (
-	defaultColor     = "clear"
-	defaultNamespace = "application"
+	// ProtocolVersion identifies this wire protocol major version.
+	ProtocolVersion = "v1"
+	// SchemaVersion is the manifest schemaVersion value defined by protocol v1.
+	SchemaVersion = 1
+	// RootPrefix is the fixed etcd key prefix for all v1 distribution data.
+	RootPrefix = "/configctl/v1"
+
+	// DefaultColor is the default color dimension when omitted by a client.
+	DefaultColor = "clear"
+	// DefaultNamespace is the default namespace dimension when omitted by a client.
+	DefaultNamespace = "application"
+
+	// MaxPayloadBytes is the maximum allowed size in bytes for a single
+	// compiled configuration payload or manifest. It stays safely below etcd's
+	// default 1.5 MiB (1,572,864 byte) request limit, leaving headroom for key
+	// and transaction framing.
+	MaxPayloadBytes = 1_500_000
 
 	activeSegment   = "active"
 	manifestSegment = "manifest"
@@ -56,7 +60,9 @@ type RuntimeScope struct {
 	Namespace string `json:"namespace"`
 }
 
-func validateScopeSegment(kind, value string) error {
+// ValidateSegment verifies that value is a non-empty scope segment matching
+// [A-Za-z0-9][A-Za-z0-9._-]*.
+func ValidateSegment(kind, value string) error {
 	if value == "" {
 		return fmt.Errorf("%w: %s is empty", ErrInvalidScope, kind)
 	}
@@ -75,7 +81,7 @@ func (s ProjectScope) Validate() error {
 		{"company", s.Company},
 		{"project", s.Project},
 	} {
-		if err := validateScopeSegment(segment.kind, segment.value); err != nil {
+		if err := ValidateSegment(segment.kind, segment.value); err != nil {
 			return err
 		}
 	}
@@ -85,10 +91,10 @@ func (s ProjectScope) Validate() error {
 // Normalize fills the default color and namespace and validates every dimension.
 func (s RuntimeScope) Normalize() (RuntimeScope, error) {
 	if s.Color == "" {
-		s.Color = defaultColor
+		s.Color = DefaultColor
 	}
 	if s.Namespace == "" {
-		s.Namespace = defaultNamespace
+		s.Namespace = DefaultNamespace
 	}
 	if err := s.ProjectScope.Validate(); err != nil {
 		return RuntimeScope{}, err
@@ -98,7 +104,7 @@ func (s RuntimeScope) Normalize() (RuntimeScope, error) {
 		{"color", s.Color},
 		{"namespace", s.Namespace},
 	} {
-		if err := validateScopeSegment(segment.kind, segment.value); err != nil {
+		if err := ValidateSegment(segment.kind, segment.value); err != nil {
 			return RuntimeScope{}, err
 		}
 	}

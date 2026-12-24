@@ -1,23 +1,22 @@
-// Package configpublisher stores compiled configuration projects in etcd as
+// Package publisher stores compiled configuration projects in etcd as
 // immutable Git-SHA releases and moves the project-level active pointer
 // between them. Release data below the releases subtree is write-once: a key
 // that already exists is never overwritten, so one release id always
 // addresses the same bytes and publishing the same release again is
 // idempotent. Errors never quote configuration content.
-package configpublisher
+package publisher
 
 import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
 
-	"github.com/CXeon/configctl/internal/configcompiler"
-	"github.com/CXeon/configctl/internal/configdist"
+	"github.com/CXeon/configctl/internal/compiler"
+	"github.com/CXeon/configctl/protocol/v1"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
@@ -34,8 +33,6 @@ var (
 )
 
 const (
-	// schemaVersion is the manifest schema every published release declares.
-	schemaVersion = 1
 	// immutableWriteRetries bounds the defensive retry loop of putImmutable.
 	immutableWriteRetries = 3
 )
@@ -67,7 +64,7 @@ func New(client *clientv3.Client) *Publisher {
 // stored manifest and every entry checksum are read back and verified; the
 // active key is then swapped in one compare-and-set transaction that fails
 // with ErrConcurrentPublish when another writer moved it in the meantime.
-func (p *Publisher) Publish(ctx context.Context, compiled *configcompiler.CompiledProject, releaseID string, createdAt time.Time) error {
+func (p *Publisher) Publish(ctx context.Context, compiled *compiler.CompiledProject, releaseID string, createdAt time.Time) error {
 	manifest, manifestPayload, configs, err := buildRelease(compiled, releaseID, createdAt)
 	if err != nil {
 		return err
@@ -81,7 +78,7 @@ func (p *Publisher) Publish(ctx context.Context, compiled *configcompiler.Compil
 			return err
 		}
 	}
-	manifestKey, err := configdist.ManifestKey(compiled.Scope, releaseID)
+	manifestKey, err := v1.ManifestKey(compiled.Scope, releaseID)
 	if err != nil {
 		return err
 	}
@@ -99,8 +96,8 @@ func (p *Publisher) Publish(ctx context.Context, compiled *configcompiler.Compil
 // checksum. It neither copies nor rewrites any release entry; the activation
 // uses the same compare-and-set rule as Publish and fails with
 // ErrConcurrentPublish when the active key moved concurrently.
-func (p *Publisher) Rollback(ctx context.Context, scope configdist.ProjectScope, releaseID string) error {
-	if _, err := configdist.ManifestKey(scope, releaseID); err != nil {
+func (p *Publisher) Rollback(ctx context.Context, scope v1.ProjectScope, releaseID string) error {
+	if _, err := v1.ManifestKey(scope, releaseID); err != nil {
 		return err
 	}
 	if err := p.verifyRelease(ctx, scope, releaseID, nil); err != nil {
@@ -117,41 +114,41 @@ func (p *Publisher) Rollback(ctx context.Context, scope configdist.ProjectScope,
 // release key and manifest entry.
 type preparedConfig struct {
 	key     string
-	entry   configdist.ManifestEntry
+	entry   v1.ManifestEntry
 	payload []byte
 }
 
 // buildRelease validates the compiled project locally and derives the
 // manifest, its deterministic encoding and every prepared config write. It
 // performs no I/O: any failure means the caller has not touched etcd yet.
-func buildRelease(compiled *configcompiler.CompiledProject, releaseID string, createdAt time.Time) (configdist.Manifest, []byte, []preparedConfig, error) {
+func buildRelease(compiled *compiler.CompiledProject, releaseID string, createdAt time.Time) (v1.Manifest, []byte, []preparedConfig, error) {
 	if compiled == nil {
-		return configdist.Manifest{}, nil, nil, errors.New("configpublisher: compiled project is nil")
+		return v1.Manifest{}, nil, nil, errors.New("publisher: compiled project is nil")
 	}
 	// Key construction rejects invalid scopes and malformed release ids.
-	if _, err := configdist.ManifestKey(compiled.Scope, releaseID); err != nil {
-		return configdist.Manifest{}, nil, nil, err
+	if _, err := v1.ManifestKey(compiled.Scope, releaseID); err != nil {
+		return v1.Manifest{}, nil, nil, err
 	}
 	if len(compiled.Configs) == 0 {
-		return configdist.Manifest{}, nil, nil, errors.New("configpublisher: compiled project has no configurations")
+		return v1.Manifest{}, nil, nil, errors.New("publisher: compiled project has no configurations")
 	}
 
 	configs := make([]preparedConfig, 0, len(compiled.Configs))
 	seen := make(map[string]struct{}, len(compiled.Configs))
 	for _, config := range compiled.Configs {
-		normalized, err := configdist.RuntimeScope{
+		normalized, err := v1.RuntimeScope{
 			ProjectScope: compiled.Scope,
 			Service:      config.Target.Service,
 			Color:        config.Target.Color,
 			Namespace:    config.Target.Namespace,
 		}.Normalize()
 		if err != nil {
-			return configdist.Manifest{}, nil, nil, err
+			return v1.Manifest{}, nil, nil, err
 		}
 		identity := normalized.Service + "\x00" + normalized.Color + "\x00" + normalized.Namespace
 		if _, duplicate := seen[identity]; duplicate {
-			return configdist.Manifest{}, nil, nil, fmt.Errorf(
-				"configpublisher: duplicate target service %q color %q namespace %q",
+			return v1.Manifest{}, nil, nil, fmt.Errorf(
+				"publisher: duplicate target service %q color %q namespace %q",
 				normalized.Service, normalized.Color, normalized.Namespace)
 		}
 		seen[identity] = struct{}{}
@@ -159,32 +156,32 @@ func buildRelease(compiled *configcompiler.CompiledProject, releaseID string, cr
 		target := fmt.Sprintf("target service %q color %q namespace %q",
 			normalized.Service, normalized.Color, normalized.Namespace)
 		if len(config.Payload) == 0 {
-			return configdist.Manifest{}, nil, nil, fmt.Errorf("configpublisher: %s has an empty payload", target)
+			return v1.Manifest{}, nil, nil, fmt.Errorf("publisher: %s has an empty payload", target)
 		}
-		if len(config.Payload) > configdist.MaxPayloadBytes {
-			return configdist.Manifest{}, nil, nil, fmt.Errorf(
-				"configpublisher: %s payload exceeds limit (%d > %d bytes)",
-				target, len(config.Payload), configdist.MaxPayloadBytes)
+		if len(config.Payload) > v1.MaxPayloadBytes {
+			return v1.Manifest{}, nil, nil, fmt.Errorf(
+				"publisher: %s payload exceeds limit (%d > %d bytes)",
+				target, len(config.Payload), v1.MaxPayloadBytes)
 		}
-		encoded, err := configdist.Encode(config.Data)
+		encoded, err := v1.Encode(config.Data)
 		if err != nil {
-			return configdist.Manifest{}, nil, nil, fmt.Errorf("configpublisher: %s: %w", target, err)
+			return v1.Manifest{}, nil, nil, fmt.Errorf("publisher: %s: %w", target, err)
 		}
 		if !bytes.Equal(encoded, config.Payload) {
-			return configdist.Manifest{}, nil, nil, fmt.Errorf(
-				"configpublisher: %s payload is not the deterministic encoding of its data", target)
+			return v1.Manifest{}, nil, nil, fmt.Errorf(
+				"publisher: %s payload is not the deterministic encoding of its data", target)
 		}
-		if configdist.Checksum(config.Payload) != config.SHA256 {
-			return configdist.Manifest{}, nil, nil, fmt.Errorf(
-				"configpublisher: %s declared checksum does not match its payload", target)
+		if v1.Checksum(config.Payload) != config.SHA256 {
+			return v1.Manifest{}, nil, nil, fmt.Errorf(
+				"publisher: %s declared checksum does not match its payload", target)
 		}
-		key, err := configdist.ConfigKey(normalized, releaseID)
+		key, err := v1.ConfigKey(normalized, releaseID)
 		if err != nil {
-			return configdist.Manifest{}, nil, nil, err
+			return v1.Manifest{}, nil, nil, err
 		}
 		configs = append(configs, preparedConfig{
 			key: key,
-			entry: configdist.ManifestEntry{
+			entry: v1.ManifestEntry{
 				Service:   normalized.Service,
 				Color:     normalized.Color,
 				Namespace: normalized.Namespace,
@@ -195,13 +192,13 @@ func buildRelease(compiled *configcompiler.CompiledProject, releaseID string, cr
 		})
 	}
 
-	entries := make([]configdist.ManifestEntry, len(configs))
+	entries := make([]v1.ManifestEntry, len(configs))
 	for index, config := range configs {
 		entries[index] = config.entry
 	}
 	slices.SortFunc(entries, compareEntries)
-	manifest := configdist.Manifest{
-		SchemaVersion: schemaVersion,
+	manifest := v1.Manifest{
+		SchemaVersion: v1.SchemaVersion,
 		ReleaseID:     releaseID,
 		SourceCommit:  releaseID,
 		Scope:         compiled.Scope,
@@ -209,23 +206,23 @@ func buildRelease(compiled *configcompiler.CompiledProject, releaseID string, cr
 		Entries:       entries,
 	}
 	if err := manifest.Validate(); err != nil {
-		return configdist.Manifest{}, nil, nil, fmt.Errorf("configpublisher: %w", err)
+		return v1.Manifest{}, nil, nil, fmt.Errorf("publisher: %w", err)
 	}
-	manifestPayload, err := configdist.Encode(manifest)
+	manifestPayload, err := v1.Encode(manifest)
 	if err != nil {
-		return configdist.Manifest{}, nil, nil, fmt.Errorf("configpublisher: %w", err)
+		return v1.Manifest{}, nil, nil, fmt.Errorf("publisher: %w", err)
 	}
-	if len(manifestPayload) > configdist.MaxPayloadBytes {
-		return configdist.Manifest{}, nil, nil, fmt.Errorf(
-			"configpublisher: manifest payload exceeds limit (%d > %d bytes)",
-			len(manifestPayload), configdist.MaxPayloadBytes)
+	if len(manifestPayload) > v1.MaxPayloadBytes {
+		return v1.Manifest{}, nil, nil, fmt.Errorf(
+			"publisher: manifest payload exceeds limit (%d > %d bytes)",
+			len(manifestPayload), v1.MaxPayloadBytes)
 	}
 	return manifest, manifestPayload, configs, nil
 }
 
 // compareEntries orders manifest entries by service, color and namespace.
 // Duplicate targets are rejected before sorting, so the order is total.
-func compareEntries(left, right configdist.ManifestEntry) int {
+func compareEntries(left, right v1.ManifestEntry) int {
 	if order := cmp.Compare(left.Service, right.Service); order != 0 {
 		return order
 	}
@@ -244,14 +241,14 @@ type activeState struct {
 }
 
 // readActive returns the current state of the project's active key.
-func (p *Publisher) readActive(ctx context.Context, scope configdist.ProjectScope) (activeState, error) {
-	key, err := configdist.ActiveKey(scope)
+func (p *Publisher) readActive(ctx context.Context, scope v1.ProjectScope) (activeState, error) {
+	key, err := v1.ActiveKey(scope)
 	if err != nil {
 		return activeState{}, err
 	}
 	resp, err := p.client.Get(ctx, key)
 	if err != nil {
-		return activeState{}, fmt.Errorf("configpublisher: read active key: %w", err)
+		return activeState{}, fmt.Errorf("publisher: read active key: %w", err)
 	}
 	if len(resp.Kvs) == 0 {
 		return activeState{}, nil
@@ -271,7 +268,7 @@ func (p *Publisher) putImmutable(ctx context.Context, key string, value []byte) 
 			Else(clientv3.OpGet(key)).
 			Commit()
 		if err != nil {
-			return fmt.Errorf("configpublisher: store %s: %w", key, err)
+			return fmt.Errorf("publisher: store %s: %w", key, err)
 		}
 		if resp.Succeeded {
 			return nil
@@ -282,7 +279,7 @@ func (p *Publisher) putImmutable(ctx context.Context, key string, value []byte) 
 			// unreachable unless the key was deleted between attempts; retry
 			// the same immutable write a bounded number of times.
 			if attempt >= immutableWriteRetries {
-				return fmt.Errorf("configpublisher: store %s: key keeps disappearing", key)
+				return fmt.Errorf("publisher: store %s: key keeps disappearing", key)
 			}
 			continue
 		}
@@ -297,7 +294,7 @@ func (p *Publisher) putImmutable(ctx context.Context, key string, value []byte) 
 // existing manifest. If a manifest already exists at key, it is treated as an
 // idempotent match when its validated release content (ignoring CreatedAt)
 // equals expected; otherwise the publish aborts with ErrReleaseConflict.
-func (p *Publisher) putImmutableManifest(ctx context.Context, key string, expected configdist.Manifest, value []byte) error {
+func (p *Publisher) putImmutableManifest(ctx context.Context, key string, expected v1.Manifest, value []byte) error {
 	for attempt := 0; ; attempt++ {
 		resp, err := p.client.Txn(ctx).
 			If(clientv3.Compare(clientv3.Version(key), "=", 0)).
@@ -305,7 +302,7 @@ func (p *Publisher) putImmutableManifest(ctx context.Context, key string, expect
 			Else(clientv3.OpGet(key)).
 			Commit()
 		if err != nil {
-			return fmt.Errorf("configpublisher: store %s: %w", key, err)
+			return fmt.Errorf("publisher: store %s: %w", key, err)
 		}
 		if resp.Succeeded {
 			return nil
@@ -313,14 +310,14 @@ func (p *Publisher) putImmutableManifest(ctx context.Context, key string, expect
 		existing := resp.Responses[0].GetResponseRange().Kvs
 		if len(existing) == 0 {
 			if attempt >= immutableWriteRetries {
-				return fmt.Errorf("configpublisher: store %s: key keeps disappearing", key)
+				return fmt.Errorf("publisher: store %s: key keeps disappearing", key)
 			}
 			continue
 		}
 		if bytes.Equal(existing[0].Value, value) {
 			return nil
 		}
-		stored, err := decodeManifest(existing[0].Value)
+		stored, err := v1.DecodeManifest(existing[0].Value)
 		if err != nil || !stored.EqualContent(expected) {
 			return fmt.Errorf("%w: %s already holds different data", ErrReleaseConflict, key)
 		}
@@ -328,48 +325,25 @@ func (p *Publisher) putImmutableManifest(ctx context.Context, key string, expect
 	}
 }
 
-func decodeManifest(raw []byte) (configdist.Manifest, error) {
-	if _, err := configdist.DecodeObject(raw); err != nil {
-		return configdist.Manifest{}, err
-	}
-	var manifest configdist.Manifest
-	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return configdist.Manifest{}, err
-	}
-	if err := manifest.Validate(); err != nil {
-		return configdist.Manifest{}, err
-	}
-	return manifest, nil
-}
-
 // verifyRelease re-reads a release from etcd and validates the stored
 // manifest and the checksum/size of every configuration it lists. A non-nil
 // expectedManifest must match the stored release content (ignoring CreatedAt).
 // Every failure wraps ErrInvalidExistingRelease and reports only keys and
 // identifiers.
-func (p *Publisher) verifyRelease(ctx context.Context, scope configdist.ProjectScope, releaseID string, expectedManifest *configdist.Manifest) error {
-	manifestKey, err := configdist.ManifestKey(scope, releaseID)
+func (p *Publisher) verifyRelease(ctx context.Context, scope v1.ProjectScope, releaseID string, expectedManifest *v1.Manifest) error {
+	manifestKey, err := v1.ManifestKey(scope, releaseID)
 	if err != nil {
 		return err
 	}
 	resp, err := p.client.Get(ctx, manifestKey)
 	if err != nil {
-		return fmt.Errorf("configpublisher: read manifest of release %s: %w", releaseID, err)
+		return fmt.Errorf("publisher: read manifest of release %s: %w", releaseID, err)
 	}
 	if len(resp.Kvs) == 0 {
 		return fmt.Errorf("%w: release %s has no manifest", ErrInvalidExistingRelease, releaseID)
 	}
-	stored := resp.Kvs[0].Value
-	if _, err := configdist.DecodeObject(stored); err != nil {
-		return fmt.Errorf("%w: manifest of release %s is not a JSON object",
-			ErrInvalidExistingRelease, releaseID)
-	}
-	var manifest configdist.Manifest
-	if err := json.Unmarshal(stored, &manifest); err != nil {
-		return fmt.Errorf("%w: manifest of release %s does not decode: %v",
-			ErrInvalidExistingRelease, releaseID, err)
-	}
-	if err := manifest.Validate(); err != nil {
+	manifest, err := v1.DecodeManifest(resp.Kvs[0].Value)
+	if err != nil {
 		return fmt.Errorf("%w: manifest of release %s: %w", ErrInvalidExistingRelease, releaseID, err)
 	}
 	if manifest.ReleaseID != releaseID {
@@ -385,7 +359,7 @@ func (p *Publisher) verifyRelease(ctx context.Context, scope configdist.ProjectS
 			ErrInvalidExistingRelease, releaseID)
 	}
 	for _, entry := range manifest.Entries {
-		key, err := configdist.ConfigKey(configdist.RuntimeScope{
+		key, err := v1.ConfigKey(v1.RuntimeScope{
 			ProjectScope: scope,
 			Service:      entry.Service,
 			Color:        entry.Color,
@@ -396,7 +370,7 @@ func (p *Publisher) verifyRelease(ctx context.Context, scope configdist.ProjectS
 		}
 		resp, err := p.client.Get(ctx, key)
 		if err != nil {
-			return fmt.Errorf("configpublisher: read configuration of release %s: %w", releaseID, err)
+			return fmt.Errorf("publisher: read configuration of release %s: %w", releaseID, err)
 		}
 		if len(resp.Kvs) == 0 {
 			return fmt.Errorf("%w: release %s is missing the configuration of service %q color %q namespace %q",
@@ -406,7 +380,7 @@ func (p *Publisher) verifyRelease(ctx context.Context, scope configdist.ProjectS
 			return fmt.Errorf("%w: release %s configuration of service %q color %q namespace %q size mismatch",
 				ErrInvalidExistingRelease, releaseID, entry.Service, entry.Color, entry.Namespace)
 		}
-		if configdist.Checksum(resp.Kvs[0].Value) != entry.SHA256 {
+		if v1.Checksum(resp.Kvs[0].Value) != entry.SHA256 {
 			return fmt.Errorf("%w: release %s configuration of service %q color %q namespace %q fails its checksum",
 				ErrInvalidExistingRelease, releaseID, entry.Service, entry.Color, entry.Namespace)
 		}
@@ -420,8 +394,8 @@ func (p *Publisher) verifyRelease(ctx context.Context, scope configdist.ProjectS
 // was written. A failed compare yields ErrConcurrentPublish. The
 // beforeActivate hook, when set, runs immediately before the transaction and
 // exists only to make concurrent-CAS tests deterministic.
-func (p *Publisher) activate(ctx context.Context, scope configdist.ProjectScope, releaseID string, state activeState) error {
-	key, err := configdist.ActiveKey(scope)
+func (p *Publisher) activate(ctx context.Context, scope v1.ProjectScope, releaseID string, state activeState) error {
+	key, err := v1.ActiveKey(scope)
 	if err != nil {
 		return err
 	}
@@ -434,7 +408,7 @@ func (p *Publisher) activate(ctx context.Context, scope configdist.ProjectScope,
 	}
 	resp, err := p.client.Txn(ctx).If(compare).Then(clientv3.OpPut(key, releaseID)).Commit()
 	if err != nil {
-		return fmt.Errorf("configpublisher: activate release %s: %w", releaseID, err)
+		return fmt.Errorf("publisher: activate release %s: %w", releaseID, err)
 	}
 	if !resp.Succeeded {
 		return fmt.Errorf("%w: active key of project %q changed", ErrConcurrentPublish, scope.Project)

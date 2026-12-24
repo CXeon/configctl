@@ -1,4 +1,4 @@
-package configcompiler
+package compiler
 
 import (
 	"os"
@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/CXeon/configctl/internal/configdist"
+	"github.com/CXeon/configctl/protocol/v1"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,8 +37,8 @@ func writeProjectTree(t *testing.T, files map[string]string) string {
 }
 
 // testProjectScope 返回编译器测试统一使用的 prod/china/acme/account 作用域。
-func testProjectScope() configdist.ProjectScope {
-	return configdist.ProjectScope{Env: "prod", Cluster: "china", Company: "acme", Project: "account"}
+func testProjectScope() v1.ProjectScope {
+	return v1.ProjectScope{Env: "prod", Cluster: "china", Company: "acme", Project: "account"}
 }
 
 func TestScanDiscoversServicesColorsAndNamespaceUnion(t *testing.T) {
@@ -50,7 +50,7 @@ func TestScanDiscoversServicesColorsAndNamespaceUnion(t *testing.T) {
 		"user/blue/feature-flags.yaml":             "feature:\n  newProfile: true\n",
 		"file/clear/application.yaml":              "{}\n",
 	})
-	project, err := Scan(root, configdist.ProjectScope{Env: "prod", Cluster: "china", Company: "acme", Project: "account"})
+	project, err := Scan(root, v1.ProjectScope{Env: "prod", Cluster: "china", Company: "acme", Project: "account"})
 	require.NoError(t, err)
 	// The secrets fragment must join the application namespace instead of
 	// declaring a spurious namespace such as application.secrets.sops, so the
@@ -161,7 +161,7 @@ func TestScanRejectsInvalidScopeOrNoServices(t *testing.T) {
 		badScope.Env = "../bad"
 		_, err := Scan(root, badScope)
 		require.ErrorIs(t, err, ErrInvalidSourceTree)
-		require.ErrorIs(t, err, configdist.ErrInvalidScope)
+		require.ErrorIs(t, err, v1.ErrInvalidScope)
 	})
 	t.Run("no services declared", func(t *testing.T) {
 		root := writeProjectTree(t, map[string]string{

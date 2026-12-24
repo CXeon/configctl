@@ -1,4 +1,4 @@
-package configcompiler
+package compiler
 
 import (
 	"context"
@@ -20,7 +20,7 @@ const helperSecretPath = "/repo/user/clear/application.secrets.sops.yaml"
 // 测试经 t.Setenv 设置，包装脚本重入测试二进制后由 TestSOPSHelperProcess
 // 读取，使测试不依赖本机安装 sops。
 const (
-	helperModeEnv = "TILES_TEST_SOPS_HELPER_MODE"
+	helperModeEnv = "CONFIGCTL_TEST_SOPS_HELPER_MODE"
 	// helperModeEmit 把测试明文写入 stdout 并以 0 退出。
 	helperModeEmit = "emit"
 	// helperModeLeak 把禁止值写入 stderr 并以非 0 退出。
@@ -29,8 +29,8 @@ const (
 	helperModeProbe = "probe"
 	// helperModeEmpty 以 0 退出但不写 stdout。
 	helperModeEmpty = "empty"
-	helperProbeEnv  = "TILES_TEST_SOPS_HELPER_PROBE"
-	helperTextEnv   = "TILES_TEST_SOPS_HELPER_TEXT"
+	helperProbeEnv  = "CONFIGCTL_TEST_SOPS_HELPER_PROBE"
+	helperTextEnv   = "CONFIGCTL_TEST_SOPS_HELPER_TEXT"
 )
 
 // helperSOPSBinary 返回模拟 sops 解密成功的包装脚本路径。

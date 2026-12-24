@@ -1,4 +1,4 @@
-package configcompiler
+package compiler
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/CXeon/configctl/internal/configdist"
+	"github.com/CXeon/configctl/protocol/v1"
 	"github.com/stretchr/testify/require"
 )
 
@@ -136,7 +136,7 @@ func TestCompileIsDeterministicAndChecksumsPayloads(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, first.Configs, second.Configs)
 	for _, config := range first.Configs {
-		require.Equal(t, configdist.Checksum(config.Payload), config.SHA256)
+		require.Equal(t, v1.Checksum(config.Payload), config.SHA256)
 	}
 	_, ok := first.Config(Target{Service: "user", Color: "green", Namespace: "application"})
 	require.False(t, ok)
@@ -188,7 +188,7 @@ func TestCompileRejectsMultiDocumentYAML(t *testing.T) {
 }
 
 func TestCompileRejectsPayloadExceedingMaxSize(t *testing.T) {
-	bigValue := strings.Repeat("a", configdist.MaxPayloadBytes)
+	bigValue := strings.Repeat("a", v1.MaxPayloadBytes)
 	project := scanFixture(t, map[string]string{
 		"user/clear/application.yaml": "blob: " + bigValue + "\n",
 	})

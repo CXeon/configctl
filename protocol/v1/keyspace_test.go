@@ -1,4 +1,4 @@
-package configdist
+package v1
 
 import (
 	"strings"
@@ -21,29 +21,21 @@ func TestRuntimeScopeBuildsReleaseKeys(t *testing.T) {
 		Service:      "user", Color: "blue", Namespace: "application",
 	}
 	active, err := ActiveKey(scope.ProjectScope)
-	require.Equal(t, "/tiles/config/v1/prod/china/acme/account/active", requireValue(t, active, err))
+	require.Equal(t, "/configctl/v1/prod/china/acme/account/active", requireValue(t, active, err))
 	manifest, err := ManifestKey(scope.ProjectScope, releaseOne)
-	require.Equal(t, "/tiles/config/v1/prod/china/acme/account/releases/"+releaseOne+"/manifest", requireValue(t, manifest, err))
+	require.Equal(t, "/configctl/v1/prod/china/acme/account/releases/"+releaseOne+"/manifest", requireValue(t, manifest, err))
 	config, err := ConfigKey(scope, releaseOne)
-	require.Equal(t, "/tiles/config/v1/prod/china/acme/account/releases/"+releaseOne+"/user/blue/application", requireValue(t, config, err))
+	require.Equal(t, "/configctl/v1/prod/china/acme/account/releases/"+releaseOne+"/user/blue/application", requireValue(t, config, err))
 }
 
 func TestRuntimeScopeDefaultsAndRejectsEmptySegments(t *testing.T) {
 	scope := RuntimeScope{ProjectScope: ProjectScope{Env: "prod", Cluster: "china", Company: "acme", Project: "account"}, Service: "user"}
 	normalized, err := scope.Normalize()
 	require.NoError(t, err)
-	require.Equal(t, "clear", normalized.Color)
-	require.Equal(t, "application", normalized.Namespace)
+	require.Equal(t, DefaultColor, normalized.Color)
+	require.Equal(t, DefaultNamespace, normalized.Namespace)
 	_, err = (RuntimeScope{}).Normalize()
 	require.ErrorIs(t, err, ErrInvalidScope)
-}
-
-func TestReleaseKeysRejectShortOrUppercaseIDs(t *testing.T) {
-	scope := ProjectScope{Env: "prod", Cluster: "china", Company: "acme", Project: "account"}
-	for _, releaseID := range []string{"abc123", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"} {
-		_, err := ManifestKey(scope, releaseID)
-		require.ErrorIs(t, err, ErrInvalidRelease)
-	}
 }
 
 func TestKeysAndNormalizeRejectMalformedScopeSegments(t *testing.T) {
@@ -57,6 +49,7 @@ func TestKeysAndNormalizeRejectMalformedScopeSegments(t *testing.T) {
 		{"env starts with dash", ProjectScope{Env: "-prod", Cluster: "china", Company: "acme", Project: "account"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			require.ErrorIs(t, tc.scope.Validate(), ErrInvalidScope)
 			_, err := ActiveKey(tc.scope)
 			require.ErrorIs(t, err, ErrInvalidScope)
 			_, err = ManifestKey(tc.scope, releaseOne)
@@ -97,6 +90,7 @@ func TestKeyConstructorsRejectMalformedReleaseIDs(t *testing.T) {
 	for _, releaseID := range []string{
 		"", "abc123", strings.Repeat("A", 40), strings.Repeat("1", 41), strings.Repeat("g", 64),
 	} {
+		require.ErrorIs(t, ValidateReleaseID(releaseID), ErrInvalidRelease)
 		_, err := ManifestKey(base, releaseID)
 		require.ErrorIs(t, err, ErrInvalidRelease)
 		_, err = ConfigKey(RuntimeScope{ProjectScope: base, Service: "user"}, releaseID)

@@ -1,4 +1,4 @@
-package configpublisher
+package publisher
 
 import (
 	"context"
@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/CXeon/configctl/internal/configcompiler"
-	"github.com/CXeon/configctl/internal/configdist"
+	"github.com/CXeon/configctl/internal/compiler"
+	"github.com/CXeon/configctl/protocol/v1"
 	"github.com/stretchr/testify/require"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.etcd.io/etcd/server/v3/embed"
@@ -22,7 +22,7 @@ const (
 )
 
 // fixtureScope is the project scope every fixture compiles into.
-var fixtureScope = configdist.ProjectScope{
+var fixtureScope = v1.ProjectScope{
 	Env:     "prod",
 	Cluster: "china",
 	Company: "acme",
@@ -30,8 +30,7 @@ var fixtureScope = configdist.ProjectScope{
 }
 
 // freeURL reserves an isolated loopback listen address for an embedded etcd
-// listener. The tiny close/bind race is inherited from the registry/etcd test
-// pattern this helper reuses.
+// listener.
 func freeURL(t *testing.T) url.URL {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -91,30 +90,30 @@ func newEmbeddedEtcdClient(t *testing.T) *clientv3.Client {
 }
 
 // compiledProjectWith encodes each data document deterministically so the
-// fixture payloads and checksums always match, exactly like configcompiler.
+// fixture payloads and checksums always match, exactly like compiler.
 // Compile output.
-func compiledProjectWith(t *testing.T, scope configdist.ProjectScope, targets []configcompiler.Target, data []map[string]any) *configcompiler.CompiledProject {
+func compiledProjectWith(t *testing.T, scope v1.ProjectScope, targets []compiler.Target, data []map[string]any) *compiler.CompiledProject {
 	t.Helper()
 	require.Len(t, data, len(targets))
-	compiled := &configcompiler.CompiledProject{Scope: scope}
+	compiled := &compiler.CompiledProject{Scope: scope}
 	for index, target := range targets {
-		payload, err := configdist.Encode(data[index])
+		payload, err := v1.Encode(data[index])
 		require.NoError(t, err)
-		compiled.Configs = append(compiled.Configs, configcompiler.EffectiveConfig{
+		compiled.Configs = append(compiled.Configs, compiler.EffectiveConfig{
 			Target:  target,
 			Data:    data[index],
 			Payload: payload,
-			SHA256:  configdist.Checksum(payload),
+			SHA256:  v1.Checksum(payload),
 		})
 	}
 	return compiled
 }
 
 // compiledProjectFixture returns two deterministic targets for fixtureScope.
-func compiledProjectFixture(t *testing.T) *configcompiler.CompiledProject {
+func compiledProjectFixture(t *testing.T) *compiler.CompiledProject {
 	t.Helper()
 	return compiledProjectWith(t, fixtureScope,
-		[]configcompiler.Target{
+		[]compiler.Target{
 			{Service: "user", Color: "clear", Namespace: "application"},
 			{Service: "user", Color: "blue", Namespace: "application"},
 		},
@@ -126,12 +125,12 @@ func compiledProjectFixture(t *testing.T) *configcompiler.CompiledProject {
 
 // reencodeConfig recomputes the payload and checksum of one effective config
 // from its data, keeping the fixture locally consistent after a mutation.
-func reencodeConfig(t *testing.T, config *configcompiler.EffectiveConfig) {
+func reencodeConfig(t *testing.T, config *compiler.EffectiveConfig) {
 	t.Helper()
-	payload, err := configdist.Encode(config.Data)
+	payload, err := v1.Encode(config.Data)
 	require.NoError(t, err)
 	config.Payload = payload
-	config.SHA256 = configdist.Checksum(payload)
+	config.SHA256 = v1.Checksum(payload)
 }
 
 // getValue returns the single value stored at key and fails when the key holds
@@ -157,17 +156,17 @@ func requireMissing(t *testing.T, client *clientv3.Client, key string) {
 }
 
 // activeKey returns the project-level active key of scope.
-func activeKey(t *testing.T, scope configdist.ProjectScope) string {
+func activeKey(t *testing.T, scope v1.ProjectScope) string {
 	t.Helper()
-	key, err := configdist.ActiveKey(scope)
+	key, err := v1.ActiveKey(scope)
 	require.NoError(t, err)
 	return key
 }
 
 // configKey returns the release key of one manifest entry.
-func configKey(t *testing.T, scope configdist.ProjectScope, releaseID string, entry configdist.ManifestEntry) string {
+func configKey(t *testing.T, scope v1.ProjectScope, releaseID string, entry v1.ManifestEntry) string {
 	t.Helper()
-	key, err := configdist.ConfigKey(configdist.RuntimeScope{
+	key, err := v1.ConfigKey(v1.RuntimeScope{
 		ProjectScope: scope,
 		Service:      entry.Service,
 		Color:        entry.Color,
@@ -178,22 +177,22 @@ func configKey(t *testing.T, scope configdist.ProjectScope, releaseID string, en
 }
 
 // getManifest reads and decodes the manifest of one release through the
-// configdist object decoder.
-func getManifest(t *testing.T, client *clientv3.Client, scope configdist.ProjectScope, releaseID string) configdist.Manifest {
+// protocol/v1 object decoder.
+func getManifest(t *testing.T, client *clientv3.Client, scope v1.ProjectScope, releaseID string) v1.Manifest {
 	t.Helper()
-	key, err := configdist.ManifestKey(scope, releaseID)
+	key, err := v1.ManifestKey(scope, releaseID)
 	require.NoError(t, err)
 	payload := []byte(getValue(t, client, key))
-	if _, err := configdist.DecodeObject(payload); err != nil {
+	if _, err := v1.DecodeObject(payload); err != nil {
 		t.Fatalf("manifest of release %s is not a JSON object: %v", releaseID, err)
 	}
-	var manifest configdist.Manifest
+	var manifest v1.Manifest
 	require.NoError(t, json.Unmarshal(payload, &manifest))
 	return manifest
 }
 
 // activateFixture writes only the active key of the explicitly passed scope.
-func activateFixture(t *testing.T, client *clientv3.Client, scope configdist.ProjectScope, releaseID string) {
+func activateFixture(t *testing.T, client *clientv3.Client, scope v1.ProjectScope, releaseID string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -1,15 +1,15 @@
-// Package configcompiler compiles the centralized Git configuration
+// Package compiler compiles the centralized Git configuration
 // repository into the effective configuration releases published to etcd.
 // The directory layout itself declares services, colors and namespaces;
 // no separate project manifest exists.
-package configcompiler
+package compiler
 
 import (
 	"cmp"
 	"errors"
 	"slices"
 
-	"github.com/CXeon/configctl/internal/configdist"
+	"github.com/CXeon/configctl/protocol/v1"
 )
 
 // ErrInvalidSourceTree reports a configuration source tree that violates the
@@ -23,10 +23,10 @@ const (
 	projectDirName = "_project"
 	// defaultColorName is the only color allowed for _project and the color
 	// every service must declare.
-	defaultColorName = "clear"
+	defaultColorName = v1.DefaultColor
 	// defaultNamespaceName names the namespace every service must provide as
 	// a plain clear layer.
-	defaultNamespaceName = "application"
+	defaultNamespaceName = v1.DefaultNamespace
 )
 
 // Target identifies one effective configuration unit: the configuration of
@@ -58,7 +58,7 @@ type SourceService struct {
 // declared service keyed by service name.
 type SourceProject struct {
 	Root         string
-	Scope        configdist.ProjectScope
+	Scope        v1.ProjectScope
 	ProjectClear map[string]SourceLayer
 	Services     map[string]SourceService
 }

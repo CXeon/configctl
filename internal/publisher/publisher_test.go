@@ -1,4 +1,4 @@
-package configpublisher
+package publisher
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/CXeon/configctl/internal/configdist"
+	"github.com/CXeon/configctl/protocol/v1"
 	"github.com/stretchr/testify/require"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
@@ -33,7 +33,7 @@ func TestPublishWritesCompleteReleaseBeforeActivating(t *testing.T) {
 	require.Len(t, manifest.Entries, len(compiled.Configs))
 	for _, entry := range manifest.Entries {
 		payload := getValue(t, client, configKey(t, compiled.Scope, releaseOne, entry))
-		require.Equal(t, entry.SHA256, configdist.Checksum([]byte(payload)))
+		require.Equal(t, entry.SHA256, v1.Checksum([]byte(payload)))
 	}
 }
 
@@ -68,7 +68,7 @@ func TestPublishRejectsDifferentPayloadAtExistingReleaseKey(t *testing.T) {
 	}
 	reencodeConfig(t, &conflicting.Configs[0])
 
-	entry := configdist.ManifestEntry{
+	entry := v1.ManifestEntry{
 		Service:   conflicting.Configs[0].Target.Service,
 		Color:     conflicting.Configs[0].Target.Color,
 		Namespace: conflicting.Configs[0].Target.Namespace,
@@ -80,12 +80,12 @@ func TestPublishRejectsDifferentPayloadAtExistingReleaseKey(t *testing.T) {
 	require.ErrorIs(t, err, ErrReleaseConflict)
 	require.Equal(t, releaseOne, getValue(t, client, activeKey(t, compiled.Scope)))
 	require.Equal(t, string(compiled.Configs[0].Payload), getValue(t, client, existingKey))
-	requireMissing(t, client, configKey(t, compiled.Scope, releaseTwo, configdist.ManifestEntry{
+	requireMissing(t, client, configKey(t, compiled.Scope, releaseTwo, v1.ManifestEntry{
 		Service:   compiled.Configs[1].Target.Service,
 		Color:     compiled.Configs[1].Target.Color,
 		Namespace: compiled.Configs[1].Target.Namespace,
 	}))
-	manifestKey, merr := configdist.ManifestKey(compiled.Scope, releaseTwo)
+	manifestKey, merr := v1.ManifestKey(compiled.Scope, releaseTwo)
 	require.NoError(t, merr)
 	requireMissing(t, client, manifestKey)
 }
@@ -133,7 +133,7 @@ func TestPublishingIdenticalReleaseIsIdempotent(t *testing.T) {
 	require.Len(t, manifest.Entries, len(compiled.Configs))
 	for _, entry := range manifest.Entries {
 		payload := getValue(t, client, configKey(t, compiled.Scope, releaseOne, entry))
-		require.Equal(t, entry.SHA256, configdist.Checksum([]byte(payload)))
+		require.Equal(t, entry.SHA256, v1.Checksum([]byte(payload)))
 	}
 }
 
@@ -156,7 +156,7 @@ func TestRollbackVerifiesManifestAndCASUpdatesActive(t *testing.T) {
 		require.Len(t, manifest.Entries, len(compiled.Configs))
 		for _, entry := range manifest.Entries {
 			payload := getValue(t, client, configKey(t, compiled.Scope, releaseID, entry))
-			require.Equal(t, entry.SHA256, configdist.Checksum([]byte(payload)))
+			require.Equal(t, entry.SHA256, v1.Checksum([]byte(payload)))
 		}
 	}
 }
@@ -183,7 +183,7 @@ func TestRollbackRejectsMissingOrCorruptRelease(t *testing.T) {
 		compiled := compiledProjectFixture(t)
 		require.NoError(t, publisher.Publish(context.Background(), compiled, releaseOne, time.Unix(100, 0)))
 
-		manifestKey, err := configdist.ManifestKey(compiled.Scope, releaseOne)
+		manifestKey, err := v1.ManifestKey(compiled.Scope, releaseOne)
 		require.NoError(t, err)
 		putFixture(t, client, manifestKey, "not-a-json-object")
 
@@ -214,9 +214,9 @@ func TestRollbackRejectsMissingOrCorruptRelease(t *testing.T) {
 
 		// Write a valid manifest for releaseOne under releaseTwo's manifest key.
 		manifestOne := getManifest(t, client, compiled.Scope, releaseOne)
-		rawOne, err := configdist.Encode(manifestOne)
+		rawOne, err := v1.Encode(manifestOne)
 		require.NoError(t, err)
-		manifestTwoKey, err := configdist.ManifestKey(compiled.Scope, releaseTwo)
+		manifestTwoKey, err := v1.ManifestKey(compiled.Scope, releaseTwo)
 		require.NoError(t, err)
 		putFixture(t, client, manifestTwoKey, string(rawOne))
 
@@ -229,7 +229,7 @@ func TestRollbackRejectsMissingOrCorruptRelease(t *testing.T) {
 		wrongScope.ReleaseID = releaseTwo
 		wrongScope.SourceCommit = releaseTwo
 		wrongScope.Scope.Project = "other-project"
-		rawWrongScope, err := configdist.Encode(wrongScope)
+		rawWrongScope, err := v1.Encode(wrongScope)
 		require.NoError(t, err)
 		putFixture(t, client, manifestTwoKey, string(rawWrongScope))
 
@@ -246,9 +246,9 @@ func TestRollbackRejectsMissingOrCorruptRelease(t *testing.T) {
 
 		manifest := getManifest(t, client, compiled.Scope, releaseOne)
 		manifest.Entries[0].Size++
-		raw, err := configdist.Encode(manifest)
+		raw, err := v1.Encode(manifest)
 		require.NoError(t, err)
-		manifestKey, err := configdist.ManifestKey(compiled.Scope, releaseOne)
+		manifestKey, err := v1.ManifestKey(compiled.Scope, releaseOne)
 		require.NoError(t, err)
 		putFixture(t, client, manifestKey, string(raw))
 
@@ -272,7 +272,7 @@ func TestReleaseConflictErrorDoesNotContainPayload(t *testing.T) {
 	}
 	reencodeConfig(t, &conflicting.Configs[0])
 
-	entry := configdist.ManifestEntry{
+	entry := v1.ManifestEntry{
 		Service:   conflicting.Configs[0].Target.Service,
 		Color:     conflicting.Configs[0].Target.Color,
 		Namespace: conflicting.Configs[0].Target.Namespace,

@@ -1,11 +1,11 @@
-package configcompiler
+package compiler
 
 import (
 	"context"
 	"errors"
 	"fmt"
 
-	"github.com/CXeon/configctl/internal/configdist"
+	"github.com/CXeon/configctl/protocol/v1"
 )
 
 var (
@@ -24,7 +24,7 @@ var (
 	// for example a fifo or socket entry the scanner registered as a path.
 	ErrUnreadableSource = errors.New("unreadable configuration source")
 	// ErrPayloadTooLarge reports a compiled effective configuration whose
-	// deterministic JSON encoding exceeds configdist.MaxPayloadBytes.
+	// deterministic JSON encoding exceeds v1.MaxPayloadBytes.
 	ErrPayloadTooLarge = errors.New("compiled configuration payload too large")
 )
 
@@ -56,7 +56,7 @@ type EffectiveConfig struct {
 // CompiledProject holds every target's effective configuration for one
 // scanned source project, ordered by service, color and namespace.
 type CompiledProject struct {
-	Scope   configdist.ProjectScope
+	Scope   v1.ProjectScope
 	Configs []EffectiveConfig
 }
 
@@ -67,7 +67,7 @@ type CompiledProject struct {
 // mutable maps or slices.
 func Compile(ctx context.Context, source *SourceProject, decryptor Decryptor) (*CompiledProject, error) {
 	if source == nil {
-		return nil, errors.New("configcompiler: source project is nil")
+		return nil, errors.New("compiler: source project is nil")
 	}
 	targets := source.Targets()
 	compiled := &CompiledProject{
@@ -93,20 +93,20 @@ func Compile(ctx context.Context, source *SourceProject, decryptor Decryptor) (*
 			}
 			effective = merged
 		}
-		payload, err := configdist.Encode(effective.Data)
+		payload, err := v1.Encode(effective.Data)
 		if err != nil {
 			return nil, fmt.Errorf("compile service %q color %q namespace %q: %w",
 				target.Service, target.Color, target.Namespace, err)
 		}
-		if len(payload) > configdist.MaxPayloadBytes {
+		if len(payload) > v1.MaxPayloadBytes {
 			return nil, fmt.Errorf("compile service %q color %q namespace %q: %w (%d bytes exceeds limit %d)",
-				target.Service, target.Color, target.Namespace, ErrPayloadTooLarge, len(payload), configdist.MaxPayloadBytes)
+				target.Service, target.Color, target.Namespace, ErrPayloadTooLarge, len(payload), v1.MaxPayloadBytes)
 		}
 		compiled.Configs = append(compiled.Configs, EffectiveConfig{
 			Target:         target,
 			Data:           effective.Data,
 			Payload:        payload,
-			SHA256:         configdist.Checksum(payload),
+			SHA256:         v1.Checksum(payload),
 			SensitivePaths: effective.SensitivePaths,
 		})
 	}

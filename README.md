@@ -2,7 +2,20 @@
 
 `configctl` 是 etcd 统一配置中心的发布器命令，面向 GitOps 流程：集中 Git 配置仓库是唯一配置源码，配置的评审、修改和历史追溯都发生在 Git 仓库中；`configctl` 负责扫描、校验、编译整个项目的有效配置，把它作为不可变 release 写入 etcd，并通过项目级 `active` 指针原子激活。etcd 在此仅作为分发与存储层。
 
-`configctl` 不属于应用运行时客户端，与业务 SDK（如 [tiles/config/etcd](https://github.com/CXeon/tiles)）通过 etcd 分发协议（`v1`）解耦。业务进程按协议读取当前 active release 中自身作用域的有效配置——运行时客户端不访问 Git、不解密 SOPS、不做分层合并，这些全部在发布阶段由本命令完成。
+`configctl` 不属于应用运行时客户端，与业务 SDK（如 [tiles/config/etcd](https://github.com/CXeon/tiles)）通过显式版本化的 etcd 分发协议（[`protocol/v1`](protocol/v1) / [协议规范](docs/protocol-v1.md)）解耦。业务进程按协议读取当前 active release 中自身作用域的有效配置——运行时客户端不访问 Git、不解密 SOPS、不做分层合并，这些全部在发布阶段由本命令完成。
+
+## 项目结构
+
+```text
+configctl/
+├── cmd/configctl/         # CLI 入口（信号处理与装配）
+├── protocol/v1/           # 公开、纯标准库（零第三方依赖）的 v1 etcd 分发协议包
+├── internal/
+│   ├── cli/               # 子命令解析、参数校验与 etcd 连接配置
+│   ├── compiler/          # 目录扫描、YAML 解析、SOPS 解密、合并、脱敏渲染、JSON Schema 校验
+│   └── publisher/         # etcd 不可变发布、回读校验与 CAS 激活/回滚
+└── docs/protocol-v1.md    # 语言无关的 v1 协议规范与版本演进规则
+```
 
 ## 安装
 
@@ -238,10 +251,12 @@ configctl rollback \
 
 ## etcd 分发协议（v1）与三类键
 
+完整规范见 [docs/protocol-v1.md](docs/protocol-v1.md)，Go 标准库实现见 [`github.com/CXeon/configctl/protocol/v1`](protocol/v1)。
+
 ```text
-/tiles/config/v1/{env}/{cluster}/{company}/{project}/active
-/tiles/config/v1/{env}/{cluster}/{company}/{project}/releases/{release-id}/manifest
-/tiles/config/v1/{env}/{cluster}/{company}/{project}/releases/{release-id}/{service}/{color}/{namespace}
+/configctl/v1/{env}/{cluster}/{company}/{project}/active
+/configctl/v1/{env}/{cluster}/{company}/{project}/releases/{release-id}/manifest
+/configctl/v1/{env}/{cluster}/{company}/{project}/releases/{release-id}/{service}/{color}/{namespace}
 ```
 
 `release-id` 是配置仓库的 Git 提交 SHA；manifest 记录源提交、作用域和每个条目的内容校验和。三类键的值：
@@ -282,7 +297,7 @@ configctl rollback \
 ## 权限模型
 
 - etcd 仅在内网通过 mTLS 暴露；不经过 Nginx 对公网提供服务。
-- **发布账号**拥有项目配置前缀（`/tiles/config/v1/{env}/{cluster}/{company}/{project}/`）的**写**权限。
+- **发布账号**拥有项目配置前缀（`/configctl/v1/{env}/{cluster}/{company}/{project}/`）的**写**权限。
 - **运行时服务账号**拥有项目配置前缀的**只读**权限。
 - **隔离边界是项目**：etcd 原生授权只支持精确键与前缀，而键空间中 `releases/{release-id}` 位于 `{service}` 之前，“跨所有 release 只读单个服务前缀”无法用静态授权表达，因此可授予的最小粒度就是项目前缀。同项目内任意服务在技术上可读取其他服务的有效配置（含解密后的密钥），这是第一版接受的已知互信边界；后续引入密钥管理系统、etcd 中仅保存密钥引用后，项目内互信不再意味着密钥可被横向读取。
 - 凭证分离：直接 etcd 访问、SOPS 私钥访问、发布权限和业务服务运行权限应分别持有，不得共用。

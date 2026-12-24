@@ -1,4 +1,4 @@
-package configcompiler
+package compiler
 
 import (
 	"bytes"
@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/CXeon/configctl/internal/configdist"
+	"github.com/CXeon/configctl/protocol/v1"
 	"github.com/goccy/go-yaml"
 )
 
@@ -39,7 +39,7 @@ func RenderRedactedYAML(effective EffectiveConfig) ([]byte, error) {
 				effective.Target.Service, effective.Target.Color, effective.Target.Namespace, err)
 		}
 	}
-	canonical, err := configdist.Encode(redacted)
+	canonical, err := v1.Encode(redacted)
 	if err != nil {
 		return nil, fmt.Errorf("render service %q color %q namespace %q: cannot canonicalize redacted data: %w",
 			effective.Target.Service, effective.Target.Color, effective.Target.Namespace, err)
@@ -124,7 +124,7 @@ func unescapePointerToken(token string) (string, error) {
 	return strings.ReplaceAll(token, "~0", "~"), nil
 }
 
-// decodeCanonicalJSON decodes the canonical JSON produced by configdist.Encode
+// decodeCanonicalJSON decodes the canonical JSON produced by v1.Encode
 // for the redacted copy. UseNumber keeps each number's exact literal so
 // integers survive the round trip; restoreJSONNumbers then converts them back
 // into Go numbers because go-yaml would otherwise quote json.Number values

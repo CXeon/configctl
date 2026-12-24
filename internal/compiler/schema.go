@@ -1,4 +1,4 @@
-package configcompiler
+package compiler
 
 import (
 	"bytes"
@@ -31,10 +31,10 @@ var ErrSchemaValidation = errors.New("configuration schema validation failed")
 // pointing at an HTTP/HTTPS address or outside the project root is rejected.
 func ValidateSchemas(source *SourceProject, compiled *CompiledProject) error {
 	if source == nil {
-		return errors.New("configcompiler: source project is nil")
+		return errors.New("compiler: source project is nil")
 	}
 	if compiled == nil {
-		return errors.New("configcompiler: compiled project is nil")
+		return errors.New("compiler: compiled project is nil")
 	}
 	root, err := filepath.EvalSymlinks(source.Root)
 	if err != nil {

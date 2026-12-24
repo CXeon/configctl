@@ -1,21 +1,15 @@
-package configcompiler
+package compiler
 
 import (
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/CXeon/configctl/internal/configdist"
+	"github.com/CXeon/configctl/protocol/v1"
 )
-
-// segmentPattern is the single accepted shape for service, color and
-// namespace path segments. It also rejects "." and ".." because the first
-// character must be alphanumeric.
-var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 const (
 	secretSuffix = ".secrets.sops.yaml"
@@ -29,7 +23,7 @@ const (
 // Names are parsed as secrets first (namespace.secrets.sops.yaml), then as
 // plain YAML; .schema.json helpers are accepted only inside a service's clear
 // directory. Each service must declare a plain clear/application.yaml.
-func Scan(root string, scope configdist.ProjectScope) (*SourceProject, error) {
+func Scan(root string, scope v1.ProjectScope) (*SourceProject, error) {
 	if err := scope.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidSourceTree, err)
 	}
@@ -57,7 +51,7 @@ func Scan(root string, scope configdist.ProjectScope) (*SourceProject, error) {
 			}
 			continue
 		}
-		if !segmentPattern.MatchString(name) {
+		if v1.ValidateSegment("service", name) != nil {
 			return nil, fmt.Errorf("%w: invalid service directory name %q", ErrInvalidSourceTree, name)
 		}
 		if err := scanServiceDir(name, filepath.Join(root, name), project.Services); err != nil {
@@ -123,7 +117,7 @@ func scanServiceDir(service, dir string, services map[string]SourceService) erro
 		if !entry.IsDir() {
 			return fmt.Errorf("%w: unexpected file %q in service directory %q", ErrInvalidSourceTree, rel, service)
 		}
-		if !segmentPattern.MatchString(color) {
+		if v1.ValidateSegment("color", color) != nil {
 			return fmt.Errorf("%w: invalid color directory name %q", ErrInvalidSourceTree, rel)
 		}
 		layers := make(map[string]SourceLayer)
@@ -161,7 +155,7 @@ func scanLayerDir(dir, rel string, layers map[string]SourceLayer, schemas map[st
 		switch {
 		case strings.HasSuffix(name, secretSuffix):
 			namespace := strings.TrimSuffix(name, secretSuffix)
-			if !segmentPattern.MatchString(namespace) {
+			if v1.ValidateSegment("namespace", namespace) != nil {
 				return fmt.Errorf("%w: secret file %q has no valid namespace name", ErrInvalidSourceTree, relFile)
 			}
 			layer := layers[namespace]
@@ -169,7 +163,7 @@ func scanLayerDir(dir, rel string, layers map[string]SourceLayer, schemas map[st
 			layers[namespace] = layer
 		case strings.HasSuffix(name, plainSuffix):
 			namespace := strings.TrimSuffix(name, plainSuffix)
-			if !segmentPattern.MatchString(namespace) {
+			if v1.ValidateSegment("namespace", namespace) != nil {
 				return fmt.Errorf("%w: configuration file %q has no valid namespace name", ErrInvalidSourceTree, relFile)
 			}
 			layer := layers[namespace]
@@ -177,7 +171,7 @@ func scanLayerDir(dir, rel string, layers map[string]SourceLayer, schemas map[st
 			layers[namespace] = layer
 		case schemas != nil && strings.HasSuffix(name, schemaSuffix):
 			namespace := strings.TrimSuffix(name, schemaSuffix)
-			if !segmentPattern.MatchString(namespace) {
+			if v1.ValidateSegment("namespace", namespace) != nil {
 				return fmt.Errorf("%w: schema file %q has no valid namespace name", ErrInvalidSourceTree, relFile)
 			}
 			schemas[namespace] = filepath.Join(dir, name)
