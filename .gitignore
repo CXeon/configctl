@@ -1,0 +1,19 @@
+# Binaries
+/configctl
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary and coverage
+*.test
+*.out
+coverage.*
+
+# Local / IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
